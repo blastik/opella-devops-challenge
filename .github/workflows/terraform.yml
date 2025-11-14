@@ -8,6 +8,12 @@ on:
   push:
     branches:
       - main
+  workflow_dispatch:
+    inputs:
+      env:
+        description: 'Environment to apply (dev or prod)'
+        required: false
+        default: 'dev'
 
 jobs:
   plan:
@@ -35,7 +41,7 @@ jobs:
     name: Apply to Dev
     runs-on: ubuntu-latest
     needs: plan
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/deploy/')
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -55,7 +61,7 @@ jobs:
     name: Apply to Prod (requires approval)
     runs-on: ubuntu-latest
     needs: plan
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/deploy/')
     environment: production
     steps:
       - name: Checkout
