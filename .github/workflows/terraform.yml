@@ -37,6 +37,18 @@ jobs:
           terraform init -input=false
           terraform plan -out=tfplan -input=false
 
+      - name: Save plan output for ${{ matrix.env }}
+        working-directory: envs/${{ matrix.env }}
+        run: |
+          terraform show -no-color tfplan > tfplan.txt
+          terraform show -json tfplan > tfplan.json
+
+      - name: Upload plan artifact for ${{ matrix.env }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: tfplan-${{ matrix.env }}
+          path: envs/${{ matrix.env }}/tfplan*
+
   apply_dev:
     name: Apply to Dev
     runs-on: ubuntu-latest
