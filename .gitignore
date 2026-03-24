@@ -15,8 +15,13 @@ crash.*.log
 !*.tfvars.example
 *.tfbackend
 !*.tfbackend.example
-# Test fixture tfvars has no secrets (CLI auth) so it is safe to commit
+# Test fixture and environment tfvars contain no secrets — safe to commit.
+# Secrets (ARM credentials, SSH key) are passed via environment variables.
+# In a fully automated pipeline these files could remain gitignored and all
+# variables passed as TF_VAR_* GitHub secrets instead.
 !infra/modules/vnet/test/fixture/terraform.tfvars
+!infra/environments/dev/terraform.tfvars
+!infra/environments/prod/terraform.tfvars
 .env
 !.env.example
 

@@ -11,10 +11,10 @@ This document captures key architectural and tooling decisions made during this 
 **Why no defaults?**
 Defaults silently succeed with wrong values — a missing override in `prod` could deploy with `dev` CIDRs or the wrong region. Forcing explicit values means Terraform fails fast if something is missing, which is safer.
 
-**Why tfvars for this exercise?**
-`terraform.tfvars` is included for local testing convenience only and is not gitignored in this repo. In a normal project this file would be gitignored — variables would be supplied by GitHub Actions via `TF_VAR_*` secrets and never committed. It is retained here solely to allow the exercise to be run and tested locally without a pipeline.
+**Why tfvars are committed:**
+The environment `terraform.tfvars` files contain no secrets — only config values (CIDR ranges, VM sizes, region). They are committed so that both local runs and GitHub Actions CI can use the same values without duplication. The gitignore includes a comment explaining this decision. Sensitive values (ARM credentials, SSH public key) are never in tfvars; they come from `.env` locally and GitHub Secrets in CI.
 
-**In a pipeline:** `terraform.tfvars` would not be used at all. Variables and credentials are injected as `TF_VAR_*` environment variables from GitHub Secrets or a secrets manager. The tfvars file would be gitignored or absent entirely in that context.
+**In a fully automated enterprise pipeline:** tfvars could be gitignored and all values injected as `TF_VAR_*` environment variables from a secrets manager. This is a valid alternative for orgs that manage all config centrally and never run Terraform locally.
 
 ---
 
@@ -135,3 +135,78 @@ Placeholders with comments remain in `main.tf`, `outputs.tf`, and `variables.tf`
 | Full integration | Not implemented | Would be added in a production context |
 
 This gives good confidence without the cost of deploying a full environment on every test run.
+
+---
+
+## 9. GitHub Actions: Single Workflow over Separate Pipelines
+
+**Decision:** One workflow file (`terraform.yml`) handles validate, plan, dev deploy, and prod deploy — rather than separate files per environment.
+
+**Release lifecycle:**
+
+```
+PR opened
+  → validate (fmt, lint, validate all modules + envs)
+  → plan dev + plan prod (output as artifacts for review)
+
+PR merged to master
+  → validate
+  → deploy dev (automatic)
+
+Manual workflow_dispatch with environment=prod
+  → deploy prod (requires explicit human trigger)
+  → GitHub environment protection rules can add a required reviewer gate
+```
+
+**Why one workflow file over multiple files?**
+
+GitHub Actions supports splitting jobs across multiple workflow files (e.g. `validate.yml`, `deploy-dev.yml`, `deploy-prod.yml`). This was considered and rejected for this project:
+
+- A single file makes the full release lifecycle readable in one place — a reviewer can see how PR, merge, and manual deploy relate to each other without jumping between files
+- Secrets and environment variables are declared once at the top rather than duplicated across files
+- The gate between dev and prod is enforced by the `if:` condition and trigger type (push vs workflow_dispatch), not by physical file separation — splitting files would create a false sense of isolation without adding any actual protection
+- With two environments and one module, the complexity doesn't justify the overhead
+
+**When multiple workflow files would make sense:**
+- Many independent pipelines (e.g. separate app and infra repos combined, or many microservices)
+- When different teams own different pipelines and need to edit them independently
+- When a single file grows beyond ~150 lines and becomes hard to follow
+
+**Why not composite actions or reusable workflows?**
+
+GitHub Actions offers two reuse mechanisms:
+- **Composite actions** (`.github/actions/*/action.yml`) — extract repeated steps into a named action called with `uses:`
+- **Reusable workflows** (`workflow_call`) — extract entire jobs into a callable workflow
+
+The repeated boilerplate here is `actions/checkout` + `hashicorp/setup-terraform` — two steps, four times. Extracting this into a composite action would save ~6 lines per job but add a new file and an extra layer of indirection that obscures what each job actually does.
+
+The deploy jobs (`deploy-dev`, `deploy-prod`) are the strongest candidate for a reusable workflow since they are structurally identical. In a project with more environments (e.g. dev, staging, uat, prod) this would be the right call. For two environments it adds abstraction without meaningful benefit.
+
+**In a production multi-environment setup the right approach would be:**
+```
+.github/
+  workflows/
+    terraform.yml          # validate + plan on PR
+    deploy-environment.yml # reusable workflow (workflow_call)
+  actions/
+    setup-terraform/
+      action.yml           # composite: checkout + setup-terraform
+```
+
+This was not implemented here to keep the pipeline readable and self-contained for the exercise.
+
+**Why not auto-deploy prod on merge?**
+Nothing should reach prod accidentally. Prod requires a deliberate `workflow_dispatch` trigger, and GitHub's environment protection rules can enforce a required reviewer approval before the job runs.
+
+**Why does `deploy-prod` not depend on `deploy-dev`?**
+An initial version had `deploy-prod needs: deploy-dev`. This is incorrect: `deploy-dev` only runs on `push` events. A `workflow_dispatch` to prod would never trigger `deploy-dev` in the same run, so `deploy-prod` would be permanently blocked. The correct model is that prod gates on `validate` passing, plus the manual trigger — not on dev having deployed in the same workflow run. Dev and prod are independently releasable.
+
+**tfvars in CI:**
+The environment `terraform.tfvars` files are committed to the repo (they contain no secrets — only config values like CIDR ranges and VM sizes). Secrets (`ARM_*`, `VM_SSH_PUBLIC_KEY`) are injected as GitHub Secrets and exposed as environment variables. In a fully automated enterprise setup the tfvars could remain gitignored and all values passed as `TF_VAR_*` secrets, but committing them keeps this exercise runnable without a pipeline.
+
+**Authentication in CI:**
+Locally this project uses Azure CLI auth (`az login`). In GitHub Actions a Service Principal is used with secrets:
+- `ARM_CLIENT_ID`, `ARM_CLIENT_SECRET`, `ARM_TENANT_ID`, `ARM_SUBSCRIPTION_ID`
+- `VM_SSH_PUBLIC_KEY`
+
+In a production setup, OIDC (Workload Identity Federation) would replace the client secret entirely — no long-lived credentials stored in GitHub.

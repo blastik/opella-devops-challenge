@@ -40,11 +40,11 @@ resource "azurerm_linux_virtual_machine" "this" {
     storage_account_type = "Standard_LRS"
   }
 
-  # ARM64 image to match B4ps_v2 ARM64 VM size
+  # x64 image to match Standard_D2s_v3 (x64) VM size
   source_image_reference {
     publisher = "Canonical"
     offer     = "0001-com-ubuntu-server-jammy"
-    sku       = "22_04-lts-arm64"
+    sku       = "22_04-lts"
     version   = "latest"
   }
 

@@ -106,8 +106,10 @@ if [ -d "$ENVIRONMENTS_DIR" ]; then
       run_step "Init"     terraform -chdir="$env" init -reconfigure -input=false -no-color
       run_step "Lint"     tflint --chdir="$env"
       run_step "Validate" terraform -chdir="$env" validate -no-color
-      run_step "Plan"     terraform -chdir="$env" plan -input=false -no-color \
-        -var="vm_ssh_public_key=$(cat ~/.ssh/id_rsa.pub 2>/dev/null || echo 'ssh-rsa PLACEHOLDER')"
+      # Use TF_VAR_vm_ssh_public_key if set (CI injects it as a secret);
+      # fall back to local SSH key or a placeholder for local plan-only runs.
+      export TF_VAR_vm_ssh_public_key="${TF_VAR_vm_ssh_public_key:-$(cat ~/.ssh/id_rsa.pub 2>/dev/null || echo 'ssh-rsa PLACEHOLDER')}"
+      run_step "Plan"     terraform -chdir="$env" plan -input=false -no-color
     else
       echo ""
       bold "▶ Init / Lint / Validate / Plan"

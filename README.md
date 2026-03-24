@@ -2,7 +2,7 @@
 
 Terraform infrastructure for Azure — reusable modules, multi-environment setup, and GitHub Actions pipeline.
 
-> Challenge brief: [CHALLENGE.md](CHALLENGE.md)
+> Challenge brief: [docs/CHALLENGE.md](docs/CHALLENGE.md)
 
 ---
 
@@ -14,105 +14,124 @@ infra/
     vnet/             # Reusable Azure VNet module
       test/
         fixture/      # Terratest Terraform fixture (provider + module call)
-        vnet_test.go  # Terratest integration tests
+        vnet_test.go  # Terratest integration tests (gitignored — run locally)
       README.md       # Auto-generated module docs (terraform-docs)
   environments/
-    dev/              # Dev environment (VNet, VM, Storage, monitoring)
-    prod/             # Prod environment
+    dev/              # Dev environment — VNet, VM, Storage
+    prod/             # Prod environment — VNet, VM, Storage (prod-grade config)
 scripts/
-  validate.sh         # Format, lint, docs, validate, plan, and test all modules
+  validate.sh         # Local validation: fmt, lint, validate, plan, Terratest
   setup.sh            # Configure git hooks after cloning
+  apply-env.sh        # Local apply + optional destroy (gitignored)
 docs/
   DESIGN.md           # Architectural decisions and rationale
+  SCRIPTS.md          # Script reference and one-off Azure CLI commands
+  PIPELINE_TEST_PLAN.md  # Step-by-step pipeline test plan
   WORKLOG.md          # Running log of progress
   CHALLENGE.md        # Original challenge brief
-README.md             # This file
-.env.example          # Azure credential template
+.github/
+  workflows/
+    terraform.yml     # CI/CD pipeline — validate, plan, deploy
+.env.example          # Azure credential template (copy to .env)
 ```
 
 ---
 
-## Getting Started
+## Running Validation
 
-### Prerequisites
+Validation works differently depending on context.
 
-```bash
-brew install terraform tflint terraform-docs go
-```
+### Locally — `validate.sh`
 
-### Setup
-
-Run once after cloning to configure git hooks:
+`validate.sh` is a convenience script for local development. It runs the full check sequence in a single command so you don't have to remember the order. It sources `.env` automatically.
 
 ```bash
-./setup.sh
-```
-
-This wires up a pre-commit hook that checks for staged credential files and runs `validate.sh` before every commit.
-
-### Azure Credentials
-
-Authentication uses your Azure CLI session — no service principal required.
-
-```bash
-# Install Azure CLI and login
-brew install azure-cli
-az login
-
-# Find your subscription and tenant IDs
-az account show
-
-# Copy the example and fill in your values
-cp .env.example .env
-source .env
-```
-
-`.env` is gitignored. The pre-commit hook will block any attempt to stage it.
-
-### Running Checks Manually
-
-```bash
-# Run all modules and environments
+# Run everything — all modules and both environments
 ./scripts/validate.sh
 
-# Run a specific environment only
+# Run a specific environment only (skips modules and Terratest)
 ./scripts/validate.sh dev
 ./scripts/validate.sh prod
 ```
 
-| Step | Tool | Modules | Environments |
-|------|------|---------|--------------|
-| Format | `terraform fmt` | ✅ always | ✅ always |
-| Init | `terraform init` | ✅ always | ✅ with ARM_* credentials |
-| Validate | `terraform validate` | ✅ always | ✅ with ARM_* credentials |
-| Lint | `tflint` | ✅ always | ✅ with ARM_* credentials |
+**What it runs:**
+
+| Step | Tool | Module (vnet) | Environments |
+|---|---|---|---|
+| Format check | `terraform fmt` | ✅ always | ✅ always |
+| Init | `terraform init` | ✅ always | ✅ requires ARM_* creds |
+| Validate | `terraform validate` | ✅ always | ✅ requires ARM_* creds |
+| Lint | `tflint` | ✅ always | ✅ requires ARM_* creds |
 | Docs | `terraform-docs` | ✅ always | — |
-| Plan | `terraform plan` | ✅ with ARM_* credentials | ✅ with ARM_* credentials |
-| Tests | `go test` (Terratest) | ✅ with ARM_* credentials | — |
+| Plan | `terraform plan` | ✅ requires ARM_* creds | ✅ requires ARM_* creds |
+| Tests | `go test` (Terratest) | ✅ requires ARM_* creds | — |
 
-### Deploying an Environment
+If `ARM_SUBSCRIPTION_ID` is not set, the steps that require Azure are skipped with a message — format, init, and validate still run.
 
-From the environment directory:
+### In GitHub Actions — explicit workflow steps
+
+The CI pipeline does **not** call `validate.sh`. Each check is a named step in the workflow so pass/fail is visible individually in the GitHub Actions UI.
+
+```
+Validate job steps:
+  Module | Format check      terraform fmt -check
+  Module | Init              terraform init -backend=false
+  Module | Validate          terraform validate
+  Module | Lint              tflint
+  Module | Docs              terraform-docs (gh-actions)
+  Module | Terratest         go test -timeout 30m
+  Dev    | Format check      terraform fmt -check
+  Dev    | Init              terraform init
+  Dev    | Validate          terraform validate
+  Dev    | Lint              tflint
+  Prod   | Format check      terraform fmt -check
+  Prod   | Init              terraform init
+  Prod   | Validate          terraform validate
+  Prod   | Lint              tflint
+```
+
+Plan is a separate job (PR only) — see the pipeline section below.
+
+---
+
+## Deploying an Environment
+
+### Locally
 
 ```bash
-cd infra/environments/dev
-source ../../../.env
+# Apply dev (prompts to destroy afterwards to avoid Azure charges)
+./scripts/apply-env.sh dev
 
-terraform init
-terraform plan -var="vm_ssh_public_key=$(cat ~/.ssh/id_rsa.pub)"
-terraform apply -var="vm_ssh_public_key=$(cat ~/.ssh/id_rsa.pub)"
+# Apply prod
+./scripts/apply-env.sh prod
+```
+
+The script runs: `source .env` → `terraform init` → `terraform apply` → optional `terraform destroy`
+
+**Manual steps (if you prefer):**
+```bash
+source .env
+terraform -chdir=infra/environments/dev init
+terraform -chdir=infra/environments/dev plan
+terraform -chdir=infra/environments/dev apply
 ```
 
 **Remote state (Azure Blob — for CI or team use):**
 ```bash
-cp backend.azurerm.tfbackend.example backend.azurerm.tfbackend
-# fill in your storage account details
-terraform init -backend-config=backend.azurerm.tfbackend -migrate-state
+cp infra/environments/dev/backend.azurerm.tfbackend.example \
+   infra/environments/dev/backend.azurerm.tfbackend
+# fill in your storage account details, then:
+terraform -chdir=infra/environments/dev init \
+  -backend-config=backend.azurerm.tfbackend -migrate-state
 ```
 
-> The remote state storage account must exist before `terraform init`. See `DESIGN.md` for details.
+### Via GitHub Actions
 
-### Running Tests Only
+See the pipeline section below. Deploy jobs run: `terraform init` → `terraform apply -auto-approve`.
+
+---
+
+## Running Tests
 
 ```bash
 source .env
@@ -120,21 +139,183 @@ cd infra/modules/vnet/test
 go test -v -timeout 30m
 ```
 
-The Terratest suite (`vnet_test.go`) does the following:
-1. Creates a temporary Azure Resource Group with a random hex suffix (e.g. `terratest-a1b2c3d4-rg`) to avoid naming conflicts
-2. Runs `terraform apply` against the vnet module fixture — deploying real resources into Azure
-3. Asserts outputs are correct (VNet ID, subnet IDs, NSG associations)
-4. Runs `terraform destroy` to clean up all resources on completion, whether the test passes or fails
+The Terratest suite:
+1. Creates a temporary resource group with a random suffix (e.g. `terratest-a1b2c3d4-rg`)
+2. Runs `terraform apply` against the vnet module fixture — real resources in Azure
+3. Asserts VNet ID, subnet IDs, and NSG associations are correct
+4. Runs `terraform destroy` on completion — no resources are left behind
 
-No resources are left behind after a test run.
+---
 
-Tests run a real `terraform apply` against Azure and destroy all resources on completion.
+## GitHub Actions Pipeline
+
+Defined in [`.github/workflows/terraform.yml`](.github/workflows/terraform.yml).
+
+### Release Lifecycle
+
+```
+Pull Request opened
+  └── validate        14 explicit steps across module + dev + prod
+  └── plan (dev)      terraform init → plan → upload artifact
+  └── plan (prod)     terraform init → plan → upload artifact
+
+Pull Request merged to master
+  └── validate        same 14 steps
+  └── deploy-dev      terraform init → apply (automatic)
+
+Production deploy (manual)
+  └── Actions → Run workflow → environment: prod
+  └── validate        same 14 steps
+  └── deploy-prod     terraform init → apply (requires manual trigger)
+```
+
+### Job Summary
+
+| Job | Trigger | Needs | Steps |
+|---|---|---|---|
+| `validate` | push, PR, dispatch | — | fmt, init, validate, lint, docs, Terratest (×module), fmt, init, validate, lint (×dev+prod) |
+| `plan` | PR only | validate | init → plan → upload artifact (×dev, ×prod in parallel) |
+| `deploy-dev` | push to master or workflow_dispatch (dev) | validate | init → apply |
+| `deploy-prod` | workflow_dispatch (prod) | validate | init → apply |
+
+### Key Design Decisions
+
+**Dev deploys automatically on merge** — dev is low-risk. A manual step would add friction with no benefit.
+
+**Prod requires a manual trigger** — nothing reaches prod by accident. `workflow_dispatch` with `environment: prod` must be explicitly initiated. Add a required reviewer on the `prod` GitHub Environment for an additional approval gate.
+
+**Prod does not depend on dev** — chaining prod from dev would block hotfixes and re-deploys where dev hasn't run in the same workflow. Both gate on `validate` only.
+
+**Explicit steps over a script** — the workflow calls each Terraform command directly rather than delegating to `validate.sh`. This makes each step visible as its own pass/fail in the GitHub UI. `validate.sh` remains for local use where a single command is more convenient.
+
+**Authentication** — locally uses `az login` (CLI auth). In CI a Service Principal is used via GitHub Secrets. A production setup would use OIDC (Workload Identity Federation) to eliminate long-lived credentials entirely.
+
+---
+
+## Testing This Project Against Your Azure Account
+
+Two paths: run the pipeline in GitHub, or run Terraform locally.
+
+### Path A — GitHub Actions (no local Terraform needed)
+
+#### 1. Fork the repository
+
+Click **Fork** on GitHub. All steps below apply to your fork.
+
+#### 2. Create an Azure Service Principal
+
+GitHub Actions cannot use a personal `az login` session — it needs a Service Principal.
+
+```bash
+az login
+
+az ad sp create-for-rbac \
+  --name "sp-opella-github-actions" \
+  --role Contributor \
+  --scopes /subscriptions/<your-subscription-id> \
+  --sdk-auth
+```
+
+Note the four values from the JSON output:
+```json
+{
+  "clientId":       "...",   → ARM_CLIENT_ID
+  "clientSecret":   "...",   → ARM_CLIENT_SECRET
+  "subscriptionId": "...",   → ARM_SUBSCRIPTION_ID
+  "tenantId":       "..."    → ARM_TENANT_ID
+}
+```
+
+#### 3. Generate an SSH key pair (if you don't have one)
+
+```bash
+ssh-keygen -t rsa -b 4096 -f ~/.ssh/id_rsa
+cat ~/.ssh/id_rsa.pub   # copy this — needed below
+```
+
+#### 4. Add GitHub Secrets
+
+**Settings → Secrets and variables → Actions → New repository secret**
+
+| Secret | Value |
+|---|---|
+| `ARM_SUBSCRIPTION_ID` | Your Azure subscription ID |
+| `ARM_TENANT_ID` | Your Azure tenant/directory ID |
+| `ARM_CLIENT_ID` | `clientId` from the Service Principal |
+| `ARM_CLIENT_SECRET` | `clientSecret` from the Service Principal |
+| `VM_SSH_PUBLIC_KEY` | Contents of `~/.ssh/id_rsa.pub` |
+
+#### 5. Create GitHub Environments
+
+**Settings → Environments → New environment** — create `dev` and `prod`.
+
+Optionally add yourself as a required reviewer on `prod` to gate the deploy job with a manual approval.
+
+#### 6. Trigger the pipeline
+
+| What to test | How |
+|---|---|
+| Validate + Plan | Open a Pull Request against master |
+| Deploy Dev | Merge the PR, push to master, or Actions → Run workflow → environment: dev |
+| Deploy Prod | Actions → Terraform → Run workflow → environment: prod |
+
+---
+
+### Path B — Local
+
+#### 1. Clone and install
+
+```bash
+git clone <repo-url>
+cd opella-devops-challenge
+brew install terraform tflint terraform-docs go azure-cli
+```
+
+#### 2. Login to Azure
+
+```bash
+az login
+az account show --query '{subscriptionId:id, tenantId:tenantId}' --output table
+```
+
+#### 3. Create `.env`
+
+```bash
+cp .env.example .env
+```
+
+Fill in your values:
+```bash
+export ARM_SUBSCRIPTION_ID="<your-subscription-id>"
+export ARM_TENANT_ID="<your-tenant-id>"
+export TF_VAR_vm_ssh_public_key="$(cat ~/.ssh/id_rsa.pub)"
+```
+
+> No `ARM_CLIENT_ID` or `ARM_CLIENT_SECRET` needed locally — `az login` handles authentication.
+
+#### 4. Configure git hooks
+
+```bash
+./scripts/setup.sh
+```
+
+#### 5. Validate
+
+```bash
+./scripts/validate.sh
+```
+
+#### 6. Deploy
+
+```bash
+./scripts/apply-env.sh dev
+```
 
 ---
 
 ## Code Reuse
 
-The following were taken from my personal code collection and adapted for this project:
+The following were taken from a personal code collection and adapted for this project:
 
 - **`validate.sh`** — base script for running Terraform checks across modules
 - **`.githooks/pre-commit`** — pre-commit hook pattern for enforcing validation before commits
@@ -146,10 +327,11 @@ The following were taken from my personal code collection and adapted for this p
 Claude (Anthropic) was used during this challenge to assist with:
 
 - **Code review** — validating module structure, variable types, and locals logic
-- **Documentation** — authoring README content and module usage examples (automated docs via `terraform-docs`)
+- **Documentation** — authoring README content, DESIGN.md, and module usage examples
+- **Automated docs** — `terraform-docs` configuration and output formatting
 - **Git commits** — composing commit messages
 
-All Terraform code was written and understood by the author. AI has been used as a reviewer and productivity aid.
+All Terraform code was written and understood by the author. AI was used as a reviewer and productivity aid, not as a code generator.
 
 ---
 
