@@ -6,7 +6,14 @@ set -euo pipefail
 log_file="validate.log" #validate-$(date +%Y%m%d-%H%M%S).log"
 > "$log_file"
 
-MODULES_DIR="$(dirname "$0")/modules"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+
+# Load .env if present
+[ -f "$ROOT/.env" ] && source "$ROOT/.env"
+
+MODULES_DIR="$ROOT/infra/modules"
+ENVIRONMENTS_DIR="$ROOT/infra/environments"
+FILTER="${1:-}"  # optional: pass env name (e.g. "dev") to run only that environment
 PASS=0
 FAIL=0
 
@@ -46,6 +53,7 @@ run_step() {
 }
 
 for module in "$MODULES_DIR"/*/; do
+  [ -n "$FILTER" ] && continue  # skip modules when a specific env is targeted
   name=$(basename "$module")
   bold "\n══════════════════════════════"
   bold " Module: $name"
@@ -81,6 +89,33 @@ for module in "$MODULES_DIR"/*/; do
   terraform-docs "$module"
 
 done
+
+# --- Environments ---
+if [ -d "$ENVIRONMENTS_DIR" ]; then
+  for env in "$ENVIRONMENTS_DIR"/*/; do
+    name=$(basename "$env")
+    [ -n "$FILTER" ] && [ "$name" != "$FILTER" ] && continue  # skip if not the targeted env
+    bold "\n══════════════════════════════"
+    bold " Environment: $name"
+    bold "══════════════════════════════"
+
+    run_step "Format" terraform fmt -recursive "$env"
+
+    if [ -n "${ARM_SUBSCRIPTION_ID:-}" ] && [ -n "${ARM_TENANT_ID:-}" ]; then
+      # init required before lint — tflint needs .terraform to resolve module sources
+      run_step "Init"     terraform -chdir="$env" init -reconfigure -input=false -no-color
+      run_step "Lint"     tflint --chdir="$env"
+      run_step "Validate" terraform -chdir="$env" validate -no-color
+      run_step "Plan"     terraform -chdir="$env" plan -input=false -no-color \
+        -var="vm_ssh_public_key=$(cat ~/.ssh/id_rsa.pub 2>/dev/null || echo 'ssh-rsa PLACEHOLDER')"
+    else
+      echo ""
+      bold "▶ Init / Lint / Validate / Plan"
+      echo "  skipped — ARM_SUBSCRIPTION_ID/ARM_TENANT_ID not set (source .env to enable)"
+    fi
+  done
+fi
+
 echo ""
 bold "══════════════════════════════"
 green "  Passed: $PASS"
@@ -89,18 +124,22 @@ bold "════════════════════════�
 
 
 # show git status so any files modified by fmt or terraform-docs are visible before commit
-echo ""
-bold "▶ Git Status"
-git status
+if [ -z "$FILTER" ]; then
+  echo ""
+  bold "▶ Git Status"
+  git status
+fi
 
-# run a local cleanup script if it exists (e.g. to delete NetworkWatcherRG if it was created by tests)
-if [ -f "./cleanup.sh" ]; then
+# cleanup only runs for full validation (modules may deploy real resources via Terratest)
+if [ -z "$FILTER" ]; then
+  if [ -f "./cleanup.sh" ]; then
     echo ""
     bold "▶ Running cleanup script"
     bash ./cleanup.sh
-else
+  else
     echo ""
     bold "▶ No cleanup script found, skipping"
+  fi
 fi
 
 [ "$FAIL" -eq 0 ]

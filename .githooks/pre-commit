@@ -11,7 +11,8 @@ BLOCKED=0
 
 while IFS= read -r file; do
   case "$file" in
-    modules/vnet/test/fixture/terraform.tfvars)
+    infra/modules/vnet/test/fixture/terraform.tfvars|\
+    infra/environments/*/terraform.tfvars)
       # Safe to commit — contains no secrets, uses CLI auth only
       ;;
     *.tfvars)
@@ -37,7 +38,7 @@ echo ""
 
 # Run full validation
 echo "Running validate.sh..."
-"$(git rev-parse --show-toplevel)/validate.sh"
+"$(git rev-parse --show-toplevel)/scripts/validate.sh"
 
 # Auto-stage any files modified by validate.sh (e.g. terraform fmt, terraform-docs)
 # so they are included in the commit rather than left as unstaged changes

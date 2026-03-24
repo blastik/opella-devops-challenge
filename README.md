@@ -9,16 +9,25 @@ Terraform infrastructure for Azure — reusable modules, multi-environment setup
 ## Repository Structure
 
 ```
-modules/
-  vnet/               # Reusable Azure VNet module
-    test/
-      fixture/        # Terratest Terraform fixture (provider + module call)
-      vnet_test.go    # Terratest integration tests
-    README.md         # Auto-generated module docs (terraform-docs)
-validate.sh           # Format, lint, docs, validate, and test all modules
-setup.sh              # Configure git hooks after cloning
+infra/
+  modules/
+    vnet/             # Reusable Azure VNet module
+      test/
+        fixture/      # Terratest Terraform fixture (provider + module call)
+        vnet_test.go  # Terratest integration tests
+      README.md       # Auto-generated module docs (terraform-docs)
+  environments/
+    dev/              # Dev environment (VNet, VM, Storage, monitoring)
+    prod/             # Prod environment
+scripts/
+  validate.sh         # Format, lint, docs, validate, plan, and test all modules
+  setup.sh            # Configure git hooks after cloning
+docs/
+  DESIGN.md           # Architectural decisions and rationale
+  WORKLOG.md          # Running log of progress
+  CHALLENGE.md        # Original challenge brief
+README.md             # This file
 .env.example          # Azure credential template
-WORKLOG.md            # Running log of decisions and progress
 ```
 
 ---
@@ -63,27 +72,61 @@ source .env
 ### Running Checks Manually
 
 ```bash
-./validate.sh
+# Run all modules and environments
+./scripts/validate.sh
+
+# Run a specific environment only
+./scripts/validate.sh dev
+./scripts/validate.sh prod
 ```
 
-Runs across all modules:
+| Step | Tool | Modules | Environments |
+|------|------|---------|--------------|
+| Format | `terraform fmt` | ✅ always | ✅ always |
+| Init | `terraform init` | ✅ always | ✅ with ARM_* credentials |
+| Validate | `terraform validate` | ✅ always | ✅ with ARM_* credentials |
+| Lint | `tflint` | ✅ always | ✅ with ARM_* credentials |
+| Docs | `terraform-docs` | ✅ always | — |
+| Plan | `terraform plan` | ✅ with ARM_* credentials | ✅ with ARM_* credentials |
+| Tests | `go test` (Terratest) | ✅ with ARM_* credentials | — |
 
-| Step | Tool | Description |
-|------|------|-------------|
-| Format | `terraform fmt` | Auto-fix HCL formatting |
-| Docs | `terraform-docs` | Regenerate module README |
-| Init | `terraform init` | Download providers |
-| Validate | `terraform validate` | Check syntax, types, references |
-| Lint | `tflint` | Azure-specific lint rules |
-| Tests | `go test` | Terratest integration tests (skipped if ARM_* not set) |
+### Deploying an Environment
+
+From the environment directory:
+
+```bash
+cd infra/environments/dev
+source ../../../.env
+
+terraform init
+terraform plan -var="vm_ssh_public_key=$(cat ~/.ssh/id_rsa.pub)"
+terraform apply -var="vm_ssh_public_key=$(cat ~/.ssh/id_rsa.pub)"
+```
+
+**Remote state (Azure Blob — for CI or team use):**
+```bash
+cp backend.azurerm.tfbackend.example backend.azurerm.tfbackend
+# fill in your storage account details
+terraform init -backend-config=backend.azurerm.tfbackend -migrate-state
+```
+
+> The remote state storage account must exist before `terraform init`. See `DESIGN.md` for details.
 
 ### Running Tests Only
 
 ```bash
 source .env
-cd modules/vnet/test
+cd infra/modules/vnet/test
 go test -v -timeout 30m
 ```
+
+The Terratest suite (`vnet_test.go`) does the following:
+1. Creates a temporary Azure Resource Group with a random hex suffix (e.g. `terratest-a1b2c3d4-rg`) to avoid naming conflicts
+2. Runs `terraform apply` against the vnet module fixture — deploying real resources into Azure
+3. Asserts outputs are correct (VNet ID, subnet IDs, NSG associations)
+4. Runs `terraform destroy` to clean up all resources on completion, whether the test passes or fails
+
+No resources are left behind after a test run.
 
 Tests run a real `terraform apply` against Azure and destroy all resources on completion.
 
