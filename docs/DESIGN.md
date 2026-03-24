@@ -117,9 +117,15 @@ Placeholders with comments remain in `main.tf`, `outputs.tf`, and `variables.tf`
 
 ---
 
-## 8. Testing Strategy: Module Isolation over Full Integration
+## 8. Testing Strategy: Shift-Left, PR-Only Integration Tests
 
-**Decision:** Terratest targets the `vnet` module in isolation via a dedicated fixture. The environment layer is validated by `terraform plan` only.
+**Decision:** Terratest targets the `vnet` module in isolation via a dedicated fixture and runs only on pull requests — not on merge or manual deploy triggers.
+
+**Why PR-only (shift-left)?**
+- Integration tests are a quality gate: they belong at the point where code is reviewed, not at the point where it is deployed
+- Running Terratest in parallel with a deploy is wasteful — it creates its own ephemeral resources while the deploy is modifying the real environment
+- By the time code reaches `master`, it has already passed Terratest on the PR — re-running it on merge or manual dispatch adds cost and delay with no additional confidence
+- This assumes branch protection rules are in place: PRs are required to merge to `master`, and the Terratest check must pass before merge is allowed. Without branch protection, code could be pushed directly to `master` and bypass the test gate entirely
 
 **Why not test the full environment end-to-end?**
 - Full environment tests (VM + storage + monitoring) are slow, expensive, and complex to tear down reliably
@@ -129,7 +135,7 @@ Placeholders with comments remain in `main.tf`, `outputs.tf`, and `variables.tf`
 **Testing pyramid applied to Terraform:**
 | Layer | Tool | What it catches |
 |---|---|---|
-| Module | Terratest (`go test`) | Real resource creation, output correctness |
+| Module | Terratest (`go test`) — PR only | Real resource creation, output correctness |
 | Environment | `terraform validate` | Syntax, types, variable references |
 | Environment | `terraform plan` | Provider schema, API-level errors, naming |
 | Full integration | Not implemented | Would be added in a production context |
@@ -140,22 +146,28 @@ This gives good confidence without the cost of deploying a full environment on e
 
 ## 9. GitHub Actions: Single Workflow over Separate Pipelines
 
-**Decision:** One workflow file (`terraform.yml`) handles validate, plan, dev deploy, and prod deploy — rather than separate files per environment.
+**Decision:** One workflow file (`terraform.yml`) handles validate, plan, dev deploy, and prod deploy — rather than separate files per environment. A separate `destroy.yml` workflow handles environment teardown.
 
 **Release lifecycle:**
 
 ```
 PR opened
   → validate (fmt, lint, validate all modules + envs)
+  → terratest (integration test — PR only, runs under dev environment)
   → plan dev + plan prod (output as artifacts for review)
 
 PR merged to master
   → validate
   → deploy dev (automatic)
 
-Manual workflow_dispatch with environment=prod
+Production deploy (manual)
+  → Actions → Run workflow (terraform.yml) → environment: prod
   → deploy prod (requires explicit human trigger)
   → GitHub environment protection rules can add a required reviewer gate
+
+Environment teardown (manual)
+  → Actions → Run workflow (destroy.yml) → environment: dev|prod
+  → terraform destroy (requires typing the environment name to confirm)
 ```
 
 **Why one workflow file over multiple files?**

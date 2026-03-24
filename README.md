@@ -32,6 +32,7 @@ docs/
 .github/
   workflows/
     terraform.yml     # CI/CD pipeline — validate, plan, deploy
+    destroy.yml       # Manual environment teardown (workflow_dispatch)
 .env.example          # Azure credential template (copy to .env)
 ```
 
@@ -79,7 +80,6 @@ Validate job steps:
   Module | Validate          terraform validate
   Module | Lint              tflint
   Module | Docs              terraform-docs (gh-actions)
-  Module | Terratest         go test -timeout 30m
   Dev    | Format check      terraform fmt -check
   Dev    | Init              terraform init
   Dev    | Validate          terraform validate
@@ -88,6 +88,9 @@ Validate job steps:
   Prod   | Init              terraform init
   Prod   | Validate          terraform validate
   Prod   | Lint              tflint
+
+Terratest job (PR only):
+  Module | Terratest         go test -timeout 30m
 ```
 
 Plan is a separate job (PR only) — see the pipeline section below.
@@ -155,28 +158,44 @@ Defined in [`.github/workflows/terraform.yml`](.github/workflows/terraform.yml).
 
 ```
 Pull Request opened
-  └── validate        14 explicit steps across module + dev + prod
+  └── validate        fmt, lint, validate across module + dev + prod
+  └── terratest       integration test (PR only, runs under dev environment)
   └── plan (dev)      terraform init → plan → upload artifact
   └── plan (prod)     terraform init → plan → upload artifact
 
 Pull Request merged to master
-  └── validate        same 14 steps
+  └── validate        same validation steps
   └── deploy-dev      terraform init → apply (automatic)
 
 Production deploy (manual)
-  └── Actions → Run workflow → environment: prod
-  └── validate        same 14 steps
+  └── Actions → Run workflow (terraform.yml) → environment: prod
+  └── validate        same validation steps
   └── deploy-prod     terraform init → apply (requires manual trigger)
+
+Environment teardown (manual)
+  └── Actions → Run workflow (destroy.yml) → environment: dev|prod
+  └── terraform destroy (requires typing the environment name to confirm)
 ```
+
+Terratest runs only on PRs (shift-left). By the time code reaches `master`, it has already passed integration tests. This assumes branch protection rules are in place so that PRs are required and the Terratest check must pass before merge.
 
 ### Job Summary
 
+**terraform.yml:**
+
 | Job | Trigger | Needs | Steps |
 |---|---|---|---|
-| `validate` | push, PR, dispatch | — | fmt, init, validate, lint, docs, Terratest (×module), fmt, init, validate, lint (×dev+prod) |
+| `validate` | push, PR, dispatch | — | fmt, init, validate, lint, docs (×module), fmt, init, validate, lint (×dev+prod) |
+| `terratest` | PR only | validate | go test (vnet module integration test) |
 | `plan` | PR only | validate | init → plan → upload artifact (×dev, ×prod in parallel) |
 | `deploy-dev` | push to master or workflow_dispatch (dev) | validate | init → apply |
 | `deploy-prod` | workflow_dispatch (prod) | validate | init → apply |
+
+**destroy.yml:**
+
+| Job | Trigger | Steps |
+|---|---|---|
+| `destroy` | workflow_dispatch (dev or prod) | confirm env name → init → destroy |
 
 ### Key Design Decisions
 
