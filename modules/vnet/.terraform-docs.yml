@@ -1,0 +1,14 @@
+formatter: markdown table
+
+output:
+  file: README.md
+  mode: inject
+
+content: |-
+  {{ .Requirements }}
+
+  {{ .Providers }}
+
+  {{ .Inputs }}
+
+  {{ .Outputs }}

@@ -1,0 +1,18 @@
+# Terraform
+**/.terraform/
+*.tfstate
+*.tfstate.backup
+*.tfplan
+crash.log
+crash.*.log
+
+# Lock file - commit this to pin provider versions
+# .terraform.lock.hcl
+
+# Secrets
+*.tfvars
+!*.tfvars.example
+.env
+
+# macOS
+.DS_Store

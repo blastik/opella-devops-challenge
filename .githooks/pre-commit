@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+echo "Running validate.sh before commit..."
+"$(git rev-parse --show-toplevel)/validate.sh"

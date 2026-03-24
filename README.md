@@ -1,52 +1,72 @@
-# Opella DevOps Technical Challenge: Provision Azure Infrastructure with Terraform
+# opella-devops-challenge
 
-⚠️ **It's perfectly fine to use AI to assist with this coding challenge. However, ensure you can explain and justify your decisions during the live interview. Let's make the most of our time together.** ⚠️
+Terraform infrastructure for Azure — reusable modules, multi-environment setup, and GitHub Actions pipeline.
 
-## Objective
-
-Showcase your skills in provisioning Azure infrastructure using Terraform, emphasizing reusable, secure, and maintainable Infrastructure as Code (IaC). This challenge will assess your ability to structure code effectively, manage resources across environments, and apply industry-standard practices using Azure, Terraform, and GitHub.
-
-## Deliverables
-
-1. Build a reusable Terraform module to deploy an Azure Virtual Network (VNET).
-2. Use this module to create multiple environments in Azure (eg, Develoment and Production), adding a few additional resources of your choice (eg, Blob).
-3. Submit your work via one or many GitHub repositories, make them plublic and share the URL with us.
-   - Please share the terraform plan output. You can use the [Azure Free-tier](https://azure.microsoft.com/en-in/pricing/free-services/).
-4. Make sure your code is clean. Propose tools and processes to help you in this aspect.
-
-Expect to spend about 2-4 hours on this.
+> Challenge brief: [CHALLENGE.md](CHALLENGE.md)
 
 ---
 
-## Requirements
+## Repository Structure
 
-### 1. Reusable Module Creation
-
-**Task**: Create a Terraform module for provisioning an Azure VNET that can be reused across different setups.
-
-- **Purpose**: This should deploy a VNET and related networking resources, designed with flexibility and security in mind.
-- **Hints**:
-  - Think about what configurations might need to change depending on where or how this is used.
-  - Consider optional features that could enhance network security.
-  - What outputs you would add and why?
-  - What information would someone need in order to use this module? Bonus points if you automate documentation! (indicate how)
-  - Super extra points if your module is tested
-
-### 2. Infrastructure Setup
-
-**Task**: Create a repository and a GitHub pipeline to deploy multiple environments in Azure using your VNET module, plus a couple of additional resources.
-
-- **Folder Structure**: Set up your code to handle a `dev` environment in one Azure region (e.g., `eastus`), with an eye toward scaling to other environments and regions later.
-
-- **Hints**:
-  - Argument why would you use Resource Groups or Subscriptions for multiple environments.
-  - Include a virtual machine and one other resources (your choice—think about what’s useful in a dev setup).
-  - Name and label resources to make the environment and region clear.
-  - Avoid repeating values—how can you make this flexible?
-  - How might you label resources for better tracking? How would you enforce this?
-  - What outputs might be useful and why?
-  - Bonus points if you build a GitHub pipeline and explain the release lifecycle.
+```
+modules/
+  vnet/           # Reusable Azure VNet module
+validate.sh       # Format, lint, docs, and validate all modules
+setup.sh          # Configure git hooks after cloning
+WORKLOG.md        # Running log of decisions and progress
+```
 
 ---
 
-Good luck—we’re excited to see your work!
+## Getting Started
+
+### Prerequisites
+
+```bash
+brew install terraform tflint terraform-docs
+```
+
+### Setup
+
+Run once after cloning to configure git hooks:
+
+```bash
+./setup.sh
+```
+
+This wires up a pre-commit hook that runs `validate.sh` before every commit.
+
+### Running Checks Manually
+
+```bash
+./validate.sh
+```
+
+Runs across all modules: `terraform fmt`, `terraform-docs`, `terraform init`, `terraform validate`, `tflint`.
+
+---
+
+## Code Reuse
+
+The following were taken from my personal code collection and adapted for this project:
+
+- **`validate.sh`** — base script for running Terraform checks across modules
+- **`.githooks/pre-commit`** — pre-commit hook pattern for enforcing validation before commits
+
+---
+
+## AI Usage
+
+Claude (Anthropic) was used during this challenge to assist with:
+
+- **Code review** — validating module structure, variable types, and locals logic
+- **Documentation** — authoring README content and module usage examples (automated docs via `terraform-docs`)
+- **Git commits** — composing commit messages
+
+All Terraform code was written and understood by the author. AI has been used as a reviewer and productivity aid.
+
+---
+
+## Branching Strategy
+
+For simplicity, all changes are committed directly to `master`. As the sole collaborator on this challenge, a feature branch workflow would add overhead without benefit. In a team setting, branch protection and pull request reviews would be enforced.
