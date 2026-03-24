@@ -1,3 +1,47 @@
 #!/usr/bin/env bash
-echo "Running validate.sh before commit..."
+set -euo pipefail
+
+# Check for accidentally staged credential files before allowing commit.
+# Note: with Azure CLI auth (az login), ARM_SUBSCRIPTION_ID and ARM_TENANT_ID
+# are not sensitive — they are visible in the Azure portal. This check is retained
+# as a pattern for when real secrets are present (e.g. service principal client_secret).
+echo "Checking for staged credential files..."
+
+BLOCKED=0
+
+while IFS= read -r file; do
+  case "$file" in
+    modules/vnet/test/fixture/terraform.tfvars)
+      # Safe to commit — contains no secrets, uses CLI auth only
+      ;;
+    *.tfvars)
+      echo "  ✗ staged tfvars file detected: $file"
+      BLOCKED=1
+      ;;
+    .env)
+      echo "  ✗ staged .env file detected: $file"
+      BLOCKED=1
+      ;;
+  esac
+done < <(git diff --cached --name-only)
+
+if [ "$BLOCKED" -eq 1 ]; then
+  echo ""
+  echo "Commit blocked: credential files must not be committed."
+  echo "Add them to .gitignore or unstage with: git restore --staged <file>"
+  exit 1
+fi
+
+echo "  ✓ no credential files staged"
+echo ""
+
+# Run full validation
+echo "Running validate.sh..."
 "$(git rev-parse --show-toplevel)/validate.sh"
+
+# Auto-stage any files modified by validate.sh (e.g. terraform fmt, terraform-docs)
+# so they are included in the commit rather than left as unstaged changes
+echo ""
+echo "Staging files modified by validate.sh..."
+git add -u
+echo "  ✓ done"

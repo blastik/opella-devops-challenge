@@ -1,6 +1,16 @@
 locals {
+
+  subnets = {
+    for k, v in var.subnets :
+    k => merge(v, {
+      delegation        = try(v.delegation, null)
+      service_endpoints = try(v.service_endpoints, [])
+      nsg_rules         = try(v.nsg_rules, [])
+    })
+  }
+
   subnets_with_nsg = {
-    for name, subnet in var.subnets : name => subnet
+    for name, subnet in local.subnets : name => subnet
     if length(subnet.nsg_rules) > 0
   }
 

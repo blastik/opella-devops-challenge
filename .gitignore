@@ -12,7 +12,20 @@ crash.*.log
 # Secrets
 *.tfvars
 !*.tfvars.example
+# Test fixture tfvars has no secrets (CLI auth) so it is safe to commit
+!modules/vnet/test/fixture/terraform.tfvars
 .env
+!.env.example
+
+# Test state
+modules/**/test/fixture/.terraform/
+modules/**/test/fixture/terraform.tfstate
+modules/**/test/fixture/terraform.tfstate.backup
 
 # macOS
 .DS_Store
+modules/vnet/test/vnet_test.go
+
+# scripts
+validate.log
+cleanup.sh

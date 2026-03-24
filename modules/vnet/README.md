@@ -65,10 +65,10 @@ module "vnet" {
 | <a name="input_dns_servers"></a> [dns\_servers](#input\_dns\_servers) | List of custom DNS server IP addresses. Leave empty to use Azure-provided DNS. | `list(string)` | `[]` | no |
 | <a name="input_enable_ddos_protection"></a> [enable\_ddos\_protection](#input\_enable\_ddos\_protection) | Enable Azure DDoS Network Protection plan. Incurs additional cost. | `bool` | `false` | no |
 | <a name="input_location"></a> [location](#input\_location) | Azure region where resources will be deployed. | `string` | n/a | yes |
-| <a name="input_resource_group_name"></a> [resource\_group\_name](#input\_resource\_group\_name) | Name of the resource group in which to create the virtual network. | `string` | n/a | yes |
+| <a name="input_rg_name"></a> [rg\_name](#input\_rg\_name) | n/a | `string` | n/a | yes |
 | <a name="input_subnets"></a> [subnets](#input\_subnets) | Map of subnets to create. Each subnet can optionally define NSG rules and service endpoints. | <pre>map(object({<br/>    address_prefix    = string<br/>    service_endpoints = optional(list(string), [])<br/>    nsg_rules = optional(list(object({<br/>      name                       = string<br/>      priority                   = number<br/>      direction                  = string<br/>      access                     = string<br/>      protocol                   = string<br/>      source_port_range          = string<br/>      destination_port_range     = string<br/>      source_address_prefix      = string<br/>      destination_address_prefix = string<br/>    })), [])<br/>  }))</pre> | `{}` | no |
 | <a name="input_tags"></a> [tags](#input\_tags) | Tags to apply to all resources created by this module. | `map(string)` | `{}` | no |
-| <a name="input_vnet_name"></a> [vnet\_name](#input\_vnet\_name) | Name of the virtual network. | `string` | n/a | yes |
+| <a name="input_vnet_name"></a> [vnet\_name](#input\_vnet\_name) | n/a | `string` | n/a | yes |
 
 ## Outputs
 

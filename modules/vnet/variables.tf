@@ -1,16 +1,14 @@
-variable "resource_group_name" {
-  type        = string
-  description = "Name of the resource group in which to create the virtual network."
+variable "rg_name" {
+  type = string
+}
+
+variable "vnet_name" {
+  type = string
 }
 
 variable "location" {
   type        = string
   description = "Azure region where resources will be deployed."
-}
-
-variable "vnet_name" {
-  type        = string
-  description = "Name of the virtual network."
 }
 
 variable "address_space" {

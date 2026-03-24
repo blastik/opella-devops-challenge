@@ -10,10 +10,15 @@ Terraform infrastructure for Azure — reusable modules, multi-environment setup
 
 ```
 modules/
-  vnet/           # Reusable Azure VNet module
-validate.sh       # Format, lint, docs, and validate all modules
-setup.sh          # Configure git hooks after cloning
-WORKLOG.md        # Running log of decisions and progress
+  vnet/               # Reusable Azure VNet module
+    test/
+      fixture/        # Terratest Terraform fixture (provider + module call)
+      vnet_test.go    # Terratest integration tests
+    README.md         # Auto-generated module docs (terraform-docs)
+validate.sh           # Format, lint, docs, validate, and test all modules
+setup.sh              # Configure git hooks after cloning
+.env.example          # Azure credential template
+WORKLOG.md            # Running log of decisions and progress
 ```
 
 ---
@@ -23,7 +28,7 @@ WORKLOG.md        # Running log of decisions and progress
 ### Prerequisites
 
 ```bash
-brew install terraform tflint terraform-docs
+brew install terraform tflint terraform-docs go
 ```
 
 ### Setup
@@ -34,7 +39,26 @@ Run once after cloning to configure git hooks:
 ./setup.sh
 ```
 
-This wires up a pre-commit hook that runs `validate.sh` before every commit.
+This wires up a pre-commit hook that checks for staged credential files and runs `validate.sh` before every commit.
+
+### Azure Credentials
+
+Authentication uses your Azure CLI session — no service principal required.
+
+```bash
+# Install Azure CLI and login
+brew install azure-cli
+az login
+
+# Find your subscription and tenant IDs
+az account show
+
+# Copy the example and fill in your values
+cp .env.example .env
+source .env
+```
+
+`.env` is gitignored. The pre-commit hook will block any attempt to stage it.
 
 ### Running Checks Manually
 
@@ -42,7 +66,26 @@ This wires up a pre-commit hook that runs `validate.sh` before every commit.
 ./validate.sh
 ```
 
-Runs across all modules: `terraform fmt`, `terraform-docs`, `terraform init`, `terraform validate`, `tflint`.
+Runs across all modules:
+
+| Step | Tool | Description |
+|------|------|-------------|
+| Format | `terraform fmt` | Auto-fix HCL formatting |
+| Docs | `terraform-docs` | Regenerate module README |
+| Init | `terraform init` | Download providers |
+| Validate | `terraform validate` | Check syntax, types, references |
+| Lint | `tflint` | Azure-specific lint rules |
+| Tests | `go test` | Terratest integration tests (skipped if ARM_* not set) |
+
+### Running Tests Only
+
+```bash
+source .env
+cd modules/vnet/test
+go test -v -timeout 30m
+```
+
+Tests run a real `terraform apply` against Azure and destroy all resources on completion.
 
 ---
 
