@@ -32,7 +32,6 @@ infra/modules/**/test/fixture/terraform.tfstate.backup
 
 # macOS
 .DS_Store
-infra/modules/vnet/test/vnet_test.go
 
 # scripts and logs
 validate.log

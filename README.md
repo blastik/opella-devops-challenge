@@ -14,7 +14,7 @@ infra/
     vnet/             # Reusable Azure VNet module
       test/
         fixture/      # Terratest Terraform fixture (provider + module call)
-        vnet_test.go  # Terratest integration tests (gitignored — run locally)
+        vnet_test.go  # Terratest integration tests
       README.md       # Auto-generated module docs (terraform-docs)
   environments/
     dev/              # Dev environment — VNet, VM, Storage
