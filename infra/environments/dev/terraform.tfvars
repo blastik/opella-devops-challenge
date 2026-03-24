@@ -9,8 +9,6 @@ subnet_data_prefix = "10.0.2.0/24"
 vm_size           = "Standard_D2s_v3" # B1s/B2s capacity restricted in eastus at time of testing
 vm_admin_username = "azureuser"
 
-# alert_email = "ops@example.com"  # uncomment when observability resources are enabled
-
 tags = {
   CostCenter = "Engineering"
 }
