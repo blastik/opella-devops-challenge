@@ -1,12 +1,10 @@
 # Scripts Reference
 
-A record of scripts used during development — both the project scripts in `scripts/` and one-off Azure CLI commands run to diagnose and fix issues.
+Reference for the scripts in `scripts/`. For one-off diagnostic CLI commands used during development see [WORKLOG.md](WORKLOG.md).
 
 ---
 
-## Project Scripts
-
-### `scripts/setup.sh`
+## `scripts/setup.sh`
 
 Configures Git to use the project's hook directory instead of the default `.git/hooks/`.
 
@@ -18,9 +16,9 @@ Run once after cloning. Without this, the pre-commit hook won't fire.
 
 ---
 
-### `scripts/validate.sh`
+## `scripts/validate.sh`
 
-Runs the full validation pipeline: format check, init, validate, lint, plan, and integration tests.
+Runs the full validation pipeline locally: format check, init, validate, lint, plan, and Terratest.
 
 ```bash
 # Validate everything (modules + both environments)
@@ -29,9 +27,6 @@ Runs the full validation pipeline: format check, init, validate, lint, plan, and
 # Validate a specific environment only
 ./scripts/validate.sh dev
 ./scripts/validate.sh prod
-
-# Validate the vnet module tests only
-./scripts/validate.sh module
 ```
 
 Steps performed:
@@ -44,102 +39,32 @@ Steps performed:
 
 Requires a `.env` file with Azure credentials (see `.env.example`). The script sources it automatically.
 
+> In GitHub Actions, `validate.sh` is **not** called. Each check is a named step in the workflow so pass/fail is visible individually in the UI. See [README.md](../README.md) for details.
+
 ---
 
-### `scripts/apply-env.sh`
+## `scripts/apply-env.sh`
 
-Applies Terraform for a given environment, then offers an immediate destroy to avoid Azure costs.
+Applies Terraform for a given environment. Checks the tfstate storage account exists first, then offers an immediate destroy after apply to avoid Azure costs. Gitignored — local use only.
 
 ```bash
 ./scripts/apply-env.sh dev
 ./scripts/apply-env.sh prod
 ```
 
-After a successful apply it prompts:
-
-```
-Destroy resources now? [y/N]
-```
-
-This file is gitignored (personal/local use only — not for CI/CD).
-
 ---
 
-## One-off Azure CLI Commands
+## `scripts/destroy-all.sh`
 
-Commands run during development to diagnose quota and SKU availability issues.
-
-### List available VM SKUs in a region (no location restrictions)
+Destroys all resources across dev, prod, and the tfstate storage account. Asks for confirmation before proceeding. Gitignored — local use only.
 
 ```bash
-# Table output — pipe through grep to filter
-az vm list-skus --location eastus --resource-type virtualMachines --output table \
-  | grep -v "NotAvailableForSubscription"
-```
-
-### Check VM quota for all families in a region
-
-```bash
-az vm list-usage --location eastus --output table
-```
-
-Useful columns: **CurrentValue** (used) and **Limit** (quota). A limit of `0` means no quota — the SKU will fail on apply even if it appears in `list-skus`.
-
-### Find families with available quota
-
-```bash
-# Show families with non-zero quota
-az vm list-usage --location eastus --output table \
-  | awk '$3 > 0 || $4 > 0'
-```
-
-### Find unrestricted SKUs as JSON (more reliable than table grep)
-
-```bash
-az vm list-skus --location eastus --resource-type virtualMachines \
-  | python3 -c "
-import json, sys
-data = json.load(sys.stdin)
-for sku in data:
-    restr = [r for r in sku.get('restrictions', []) if r.get('type') == 'Location']
-    if not restr:
-        print(sku['name'])
-" | grep "Standard_D"
-```
-
-### Why these commands were needed
-
-During `prod` apply, `Standard_B4pls_v2` and `Standard_B2pls_v2` both failed with:
-
-```
-OperationNotAllowed: Operation could not be completed as it results in exceeding
-approved standardBpsv2Family Cores quota of 0.
-```
-
-The SKU appeared as available in `list-skus` (no location restrictions), but the family quota was 0. Running `list-usage` revealed `Standard Bpsv2 Family vCPUs — Limit: 0` confirming it.
-
-`Standard DSv3 Family vCPUs — Limit: 10` was available, so prod was changed to `Standard_D2s_v3` (x64) with a matching x64 Ubuntu image (`22_04-lts`).
-
-### Verify resources after apply
-
-```bash
-# Check all resources in a resource group
-az resource list --resource-group <rg-name> --output table
-
-# Check VM running state
-az vm list --resource-group <rg-name> --show-details --output table \
-  | grep -E "name|powerState"
-
-# Check storage account
-az storage account show --name <storage-name> --resource-group <rg-name> \
-  --query "{name:name, sku:sku.name, replication:sku.tier}" --output table
+./scripts/destroy-all.sh
 ```
 
 ---
 
-## Git Hooks
-
-### `.githooks/pre-commit`
+## `.githooks/pre-commit`
 
 Runs automatically on `git commit`. Checks for staged credential files and runs `validate.sh`.
 
@@ -153,4 +78,4 @@ To bypass in an emergency (use sparingly):
 git commit --no-verify -m "message"
 ```
 
-> Note: In CI/CD (GitHub Actions), hooks do not run — the workflow handles validation directly via `validate.sh`.
+> In GitHub Actions, hooks do not run — the workflow handles validation directly via named steps.

@@ -50,7 +50,13 @@ Terragrunt is the industry gold standard for DRY multi-environment Terraform. Fo
 
 ## 3. State Backend: Remote (Azure Blob) for Environments, Local for Tests
 
-**Decision:** Local state by default for this exercise. The backend is configured at `terraform init` time via a `-backend-config` file, making it trivial to switch to Azure Blob Storage without changing any `.tf` files. The Terratest fixture always uses local state.
+**Decision:** Remote state via Azure Blob Storage for all environments. The backend type is `azurerm` in `backend.tf` but contains no values — all config is injected at `terraform init` time via `-backend-config` flags. This means the same `.tf` files work for both local runs and CI without modification. The Terratest fixture always uses local state.
+
+A user who has no storage account can override to local state at init time without touching any `.tf` file:
+```bash
+terraform -chdir=infra/environments/dev init -backend-config="path=terraform.tfstate"
+```
+This is not recommended for shared or CI use — local state is not visible to other runs and causes "resource already exists" errors in pipelines.
 
 **Why remote for environments?**
 - State locking prevents concurrent applies corrupting state
@@ -59,6 +65,9 @@ Terragrunt is the industry gold standard for DRY multi-environment Terraform. Fo
 
 **Why local for tests?**
 Terratest provisions and destroys ephemeral resources in a single run. Remote state would add cost and complexity for no benefit in that context. A comment in the fixture makes this explicit.
+
+**Iteration note — remote state adopted during pipeline testing:**
+The initial implementation used local state for environments. During GitHub Actions testing the following day, multiple pipeline failures occurred because each CI run started with a blank state file — Terraform had no memory of previously deployed resources and attempted to recreate them, resulting in "resource already exists" errors. This confirmed that remote state is not optional for CI/CD — it is a hard requirement. The backend was switched to Azure Blob Storage (`backend "azurerm" {}`), with a separate bootstrap repo ([opella-tfstate](https://github.com/ictari/opella-tfstate)) provisioning the storage account. Backend config is injected at `terraform init` time via `-backend-config` flags in the workflow, keeping the `.tf` files environment-agnostic.
 
 ---
 
@@ -117,9 +126,15 @@ Placeholders with comments remain in `main.tf`, `outputs.tf`, and `variables.tf`
 
 ---
 
-## 8. Testing Strategy: Module Isolation over Full Integration
+## 8. Testing Strategy: Shift-Left, PR-Only Integration Tests
 
-**Decision:** Terratest targets the `vnet` module in isolation via a dedicated fixture. The environment layer is validated by `terraform plan` only.
+**Decision:** Terratest targets the `vnet` module in isolation via a dedicated fixture and runs only on pull requests — not on merge or manual deploy triggers.
+
+**Why PR-only (shift-left)?**
+- Integration tests are a quality gate: they belong at the point where code is reviewed, not at the point where it is deployed
+- Running Terratest in parallel with a deploy is wasteful — it creates its own ephemeral resources while the deploy is modifying the real environment
+- By the time code reaches `master`, it has already passed Terratest on the PR — re-running it on merge or manual dispatch adds cost and delay with no additional confidence
+- This assumes branch protection rules are in place: PRs are required to merge to `master`, and the Terratest check must pass before merge is allowed. Without branch protection, code could be pushed directly to `master` and bypass the test gate entirely
 
 **Why not test the full environment end-to-end?**
 - Full environment tests (VM + storage + monitoring) are slow, expensive, and complex to tear down reliably
@@ -129,7 +144,7 @@ Placeholders with comments remain in `main.tf`, `outputs.tf`, and `variables.tf`
 **Testing pyramid applied to Terraform:**
 | Layer | Tool | What it catches |
 |---|---|---|
-| Module | Terratest (`go test`) | Real resource creation, output correctness |
+| Module | Terratest (`go test`) — PR only | Real resource creation, output correctness |
 | Environment | `terraform validate` | Syntax, types, variable references |
 | Environment | `terraform plan` | Provider schema, API-level errors, naming |
 | Full integration | Not implemented | Would be added in a production context |
@@ -140,23 +155,9 @@ This gives good confidence without the cost of deploying a full environment on e
 
 ## 9. GitHub Actions: Single Workflow over Separate Pipelines
 
-**Decision:** One workflow file (`terraform.yml`) handles validate, plan, dev deploy, and prod deploy — rather than separate files per environment.
+**Decision:** One workflow file (`terraform.yml`) handles validate, plan, dev deploy, and prod deploy — rather than separate files per environment. A separate `destroy.yml` workflow handles environment teardown.
 
-**Release lifecycle:**
-
-```
-PR opened
-  → validate (fmt, lint, validate all modules + envs)
-  → plan dev + plan prod (output as artifacts for review)
-
-PR merged to master
-  → validate
-  → deploy dev (automatic)
-
-Manual workflow_dispatch with environment=prod
-  → deploy prod (requires explicit human trigger)
-  → GitHub environment protection rules can add a required reviewer gate
-```
+The full release lifecycle is documented in [README.md](../README.md#github-actions-pipeline). This section covers the rationale behind the structural decisions.
 
 **Why one workflow file over multiple files?**
 

@@ -1,11 +1,10 @@
-# Remote backend configuration for Azure Blob Storage.
-# Copy to backend.azurerm.tfbackend, fill in your values, then run:
-#   terraform init -backend-config=backend.azurerm.tfbackend -migrate-state
+# Local backend config for Azure Blob Storage remote state.
+# Copy to backend.azurerm.tfbackend, then run:
+#   terraform init -backend-config=backend.azurerm.tfbackend
 #
-# The storage account and container must exist before running init.
-# See bootstrap/README.md for instructions on creating the state backend resources.
+# The storage account is provisioned by: https://github.com/ictari/opella-tfstate
 
-resource_group_name  = "opella-tfstate-rg"
-storage_account_name = "stopellatfstate"
+resource_group_name  = "your-tfstate-rg"
+storage_account_name = "yourstorageaccount"
 container_name       = "tfstate"
 key                  = "prod.terraform.tfstate"

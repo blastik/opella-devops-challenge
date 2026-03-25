@@ -1,6 +1,6 @@
 # Pipeline Test Plan
 
-Manual test plan for verifying all four jobs in `.github/workflows/terraform.yml`.
+Manual test plan for verifying the jobs in `.github/workflows/terraform.yml` and `.github/workflows/destroy.yml`.
 
 **Prerequisites:**
 - Repo is public on GitHub
@@ -23,7 +23,9 @@ Manual test plan for verifying all four jobs in `.github/workflows/terraform.yml
 
 **Expected:**
 - `Validate` job appears and turns green
-- All steps pass: fmt, tflint, terraform validate, plan (module fixture), Terratest, terraform-docs
+- All steps pass: fmt, tflint, terraform validate, terraform-docs
+- `Terratest` job appears and turns green (runs under dev environment for Azure credentials)
+- `Plan` jobs appear for dev and prod
 
 ### 1b — Validate fails on a formatting error
 
@@ -86,6 +88,7 @@ Manual test plan for verifying all four jobs in `.github/workflows/terraform.yml
 - `Validate` job runs and passes
 - `Deploy Dev` job starts automatically after validate (no manual action required)
 - `Plan` job does **not** run (it is PR-only)
+- `Terratest` job does **not** run (it is PR-only — tests are shifted left)
 - `Deploy Prod` job does **not** run (it is workflow_dispatch only)
 
 4. Wait for `Deploy Dev` to complete
@@ -121,6 +124,7 @@ Manual test plan for verifying all four jobs in `.github/workflows/terraform.yml
 - `Deploy Prod` job starts after validate
 - `Deploy Dev` job does **not** run (it is push-only)
 - `Plan` job does **not** run (it is PR-only)
+- `Terratest` job does **not** run (it is PR-only)
 
 5. Wait for `Deploy Prod` to complete
 
@@ -144,13 +148,38 @@ If a required reviewer is configured on the `prod` GitHub Environment:
 
 | Test | Expected outcome |
 |---|---|
-| 1a Clean PR | Validate job green, all steps pass |
-| 1b Fmt error on PR | Validate fails on Format step, plan jobs blocked |
+| 1a Clean PR | Validate job green, Terratest green, all steps pass |
+| 1b Fmt error on PR | Validate fails on Format step, plan + terratest jobs blocked |
 | 2 Plan on PR | Both dev + prod plan jobs run, artifacts uploaded |
-| 3 Push to master | Deploy Dev runs automatically, Deploy Prod does not |
+| 3 Push to master | Deploy Dev runs automatically, Deploy Prod and Terratest do not |
 | 4a Push to master | Deploy Prod is absent from the run |
-| 4b workflow_dispatch prod | Deploy Prod runs, Deploy Dev does not |
+| 4b workflow_dispatch prod | Deploy Prod runs, Deploy Dev and Terratest do not |
 | 4c Reviewer gate (optional) | Deploy Prod pauses for approval before applying |
+| 5 Destroy (workflow_dispatch) | Environment destroyed after confirmation input matches |
+
+---
+
+## Step 5 — Destroy Environment (manual workflow_dispatch)
+
+**Goal:** Confirm the destroy workflow tears down an environment safely.
+
+1. Navigate to GitHub → **Actions** → **Destroy Environment** workflow → **Run workflow**
+2. Select environment: `dev`
+3. Type `dev` in the confirmation field
+4. Click **Run workflow**
+
+**Expected:**
+- Job validates the confirmation input matches the environment
+- `Terraform Init` and `Terraform Destroy` steps both pass
+- All resources in the dev resource group are removed
+
+### 5a — Confirm mismatched confirmation fails
+
+1. Trigger the workflow with environment `dev` but type `prod` in the confirmation field
+
+**Expected:**
+- Job fails immediately at the **Validate confirmation** step
+- No Terraform commands are executed
 
 ---
 
@@ -158,6 +187,10 @@ If a required reviewer is configured on the `prod` GitHub Environment:
 
 After testing, destroy both environments to avoid Azure charges:
 
+**Via GitHub Actions (recommended):**
+- Actions → **Destroy Environment** → Run workflow → select environment → confirm
+
+**Via local scripts:**
 ```bash
 ./scripts/apply-env.sh dev    # choose destroy at the prompt
 ./scripts/apply-env.sh prod   # choose destroy at the prompt

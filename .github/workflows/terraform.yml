@@ -23,6 +23,11 @@ env:
   ARM_CLIENT_ID: ${{ secrets.ARM_CLIENT_ID }}
   ARM_CLIENT_SECRET: ${{ secrets.ARM_CLIENT_SECRET }}
   TF_VAR_vm_ssh_public_key: ${{ secrets.VM_SSH_PUBLIC_KEY }}
+  # Repository-level variables (Settings → Secrets and variables → Actions → Variables).
+  # Set once — applies to all environments. Not secrets; these are just resource names.
+  TF_BACKEND_RG: ${{ vars.TF_BACKEND_RG }}
+  TF_BACKEND_SA: ${{ vars.TF_BACKEND_SA }}
+  TF_BACKEND_CONTAINER: ${{ vars.TF_BACKEND_CONTAINER }}
 
 jobs:
   # ------------------------------------------------------------------
@@ -72,7 +77,13 @@ jobs:
         run: terraform fmt -check -recursive infra/environments/dev
 
       - name: "Dev | Init"
-        run: terraform -chdir=infra/environments/dev init -input=false -no-color
+        run: |
+          terraform -chdir=infra/environments/dev init \
+            -backend-config="resource_group_name=${{ env.TF_BACKEND_RG }}" \
+            -backend-config="storage_account_name=${{ env.TF_BACKEND_SA }}" \
+            -backend-config="container_name=${{ env.TF_BACKEND_CONTAINER }}" \
+            -backend-config="key=dev.terraform.tfstate" \
+            -input=false -no-color
 
       - name: "Dev | Validate"
         run: terraform -chdir=infra/environments/dev validate -no-color
@@ -86,7 +97,13 @@ jobs:
         run: terraform fmt -check -recursive infra/environments/prod
 
       - name: "Prod | Init"
-        run: terraform -chdir=infra/environments/prod init -input=false -no-color
+        run: |
+          terraform -chdir=infra/environments/prod init \
+            -backend-config="resource_group_name=${{ env.TF_BACKEND_RG }}" \
+            -backend-config="storage_account_name=${{ env.TF_BACKEND_SA }}" \
+            -backend-config="container_name=${{ env.TF_BACKEND_CONTAINER }}" \
+            -backend-config="key=prod.terraform.tfstate" \
+            -input=false -no-color
 
       - name: "Prod | Validate"
         run: terraform -chdir=infra/environments/prod validate -no-color
@@ -102,6 +119,7 @@ jobs:
     name: Terratest
     runs-on: ubuntu-latest
     needs: validate
+    if: github.event_name == 'pull_request'
     environment: dev
     steps:
       - uses: actions/checkout@v4
@@ -141,7 +159,13 @@ jobs:
           terraform_version: "~> 1.5"
 
       - name: Terraform Init
-        run: terraform -chdir=infra/environments/${{ matrix.environment }} init -input=false -no-color
+        run: |
+          terraform -chdir=infra/environments/${{ matrix.environment }} init \
+            -backend-config="resource_group_name=${{ env.TF_BACKEND_RG }}" \
+            -backend-config="storage_account_name=${{ env.TF_BACKEND_SA }}" \
+            -backend-config="container_name=${{ env.TF_BACKEND_CONTAINER }}" \
+            -backend-config="key=${{ matrix.environment }}.terraform.tfstate" \
+            -input=false -no-color
 
       - name: Terraform Plan
         run: |
@@ -177,7 +201,13 @@ jobs:
           terraform_version: "~> 1.5"
 
       - name: Terraform Init
-        run: terraform -chdir=infra/environments/dev init -input=false -no-color
+        run: |
+          terraform -chdir=infra/environments/dev init \
+            -backend-config="resource_group_name=${{ env.TF_BACKEND_RG }}" \
+            -backend-config="storage_account_name=${{ env.TF_BACKEND_SA }}" \
+            -backend-config="container_name=${{ env.TF_BACKEND_CONTAINER }}" \
+            -backend-config="key=dev.terraform.tfstate" \
+            -input=false -no-color
 
       - name: Terraform Apply
         run: terraform -chdir=infra/environments/dev apply -auto-approve -input=false -no-color
@@ -207,7 +237,13 @@ jobs:
           terraform_version: "~> 1.5"
 
       - name: Terraform Init
-        run: terraform -chdir=infra/environments/prod init -input=false -no-color
+        run: |
+          terraform -chdir=infra/environments/prod init \
+            -backend-config="resource_group_name=${{ env.TF_BACKEND_RG }}" \
+            -backend-config="storage_account_name=${{ env.TF_BACKEND_SA }}" \
+            -backend-config="container_name=${{ env.TF_BACKEND_CONTAINER }}" \
+            -backend-config="key=prod.terraform.tfstate" \
+            -input=false -no-color
 
       - name: Terraform Apply
         run: terraform -chdir=infra/environments/prod apply -auto-approve -input=false -no-color

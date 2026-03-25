@@ -90,3 +90,57 @@ After cloning, run once:
 ```
 
 This runs `git config core.hooksPath .githooks` to wire up the hooks.
+
+---
+
+## 8. VM SKU Quota Issues — Diagnosis and Fix
+
+During initial applies in `eastus`, multiple VM sizes failed with quota errors. The following Azure CLI commands were used to diagnose the issue.
+
+**Check VM quota for all families in a region:**
+```bash
+az vm list-usage --location eastus --output table
+```
+A limit of `0` means no quota — the SKU will fail on apply even if it appears as available in `list-skus`.
+
+**List available VM SKUs (no location restrictions):**
+```bash
+az vm list-skus --location eastus --resource-type virtualMachines --output table \
+  | grep -v "NotAvailableForSubscription"
+```
+
+**Find unrestricted SKUs as JSON (more reliable than table grep):**
+```bash
+az vm list-skus --location eastus --resource-type virtualMachines \
+  | python3 -c "
+import json, sys
+data = json.load(sys.stdin)
+for sku in data:
+    restr = [r for r in sku.get('restrictions', []) if r.get('type') == 'Location']
+    if not restr:
+        print(sku['name'])
+" | grep "Standard_D"
+```
+
+**What was found:** `Standard_B4pls_v2` and `Standard_B2pls_v2` both failed — `standardBpsv2Family` has 0 quota in eastus on this account. `Standard DSv3 Family vCPUs — Limit: 10` was available. Both dev and prod were changed to `Standard_D2s_v3` (x64) with a matching x64 Ubuntu image (`22_04-lts`).
+
+---
+
+## 9. Remote State Adopted During Pipeline Testing
+
+Initial implementation used local state for environments. During GitHub Actions testing, multiple pipeline failures occurred because each CI run started with a blank state file — Terraform attempted to recreate existing resources, resulting in "resource already exists" errors.
+
+Remote state was adopted: a separate bootstrap repo (`opella-tfstate`) provisions an Azure Blob Storage account. The `backend.tf` files were changed from `local` to `azurerm`, with config injected at init time via `-backend-config` flags.
+
+**Verify resources after apply:**
+```bash
+# All resources in a resource group
+az resource list --resource-group <rg-name> --output table
+
+# VM running state
+az vm list --resource-group <rg-name> --show-details --output table
+
+# Storage account details
+az storage account show --name <storage-name> --resource-group <rg-name> \
+  --query "{name:name, sku:sku.name, replication:sku.tier}" --output table
+```

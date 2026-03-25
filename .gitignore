@@ -36,4 +36,6 @@ infra/modules/**/test/fixture/terraform.tfstate.backup
 # scripts and logs
 validate.log
 scripts/apply-env.sh
+scripts/destroy-all.sh
+scripts/check-costs.sh
 cleanup.sh
