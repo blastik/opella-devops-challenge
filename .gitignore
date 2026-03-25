@@ -33,6 +33,9 @@ infra/modules/**/test/fixture/terraform.tfstate.backup
 # macOS
 .DS_Store
 
+# hooks — local only, not shared via git
+.githooks/pre-commit
+
 # scripts and logs
 validate.log
 scripts/apply-env.sh
