@@ -1,0 +1,247 @@
+name: Terraform Deploy Pipeline
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Select environment to deploy'
+        required: true
+        default: 'dev'
+        type: choice
+        options:
+          - dev
+          - preprod
+          - prod
+
+permissions:
+  contents: write
+  id-token: write
+  pull-requests: write
+
+env:
+  TERRAFORM_VERSION: 1.6.0
+  AZURE_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+  AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+
+jobs:
+  terraform-plan:
+    name: Terraform Plan - ${{ github.event.inputs.environment }}
+    runs-on: ubuntu-latest
+    outputs:
+      plan-exit-code: ${{ steps.plan.outputs.exitcode }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v2
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+
+      - name: Azure Login
+        uses: azure/login@v1
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ env.AZURE_TENANT_ID }}
+          subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Terraform Format Check
+        id: fmt
+        run: terraform fmt -check -recursive
+
+      - name: Terraform Docs
+        id: tfdocs
+        uses: terraform-docs/gh-actions@v1.3.0
+        with:
+          working-dir: .
+          config-file: .terraform-docs.yml
+          output-file: README.md
+          output-method: inject
+
+      - name: Detect README Changes
+        id: diff
+        run: |
+          git diff --quiet README.md \
+            && echo "changed=false" >> "$GITHUB_OUTPUT" \
+            || echo "changed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Commit and Push README Update
+        if: steps.diff.outputs.changed == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add README.md
+          git commit -m "docs: auto-update README with latest tf-docs [skip ci]"
+          git push
+
+      - name: Terraform Init
+        id: init
+        run: terraform init
+
+      - name: Terraform Validate
+        id: validate
+        run: terraform validate
+
+      - name: Terraform Plan
+        id: plan
+        run: |
+          terraform plan \
+            -var-file=environment/${{ github.event.inputs.environment }}.tfvars \
+            -out=tfplan \
+            -detailed-exitcode
+        continue-on-error: true
+
+      - name: Terraform Test
+        run: terraform test
+
+      - name: Create Plan Summary
+        if: always()
+        run: |
+          echo "## Terraform Plan Summary - ${{ github.event.inputs.environment }}" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Environment:** ${{ github.event.inputs.environment }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Terraform Version:** ${{ env.TERRAFORM_VERSION }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Plan Exit Code:** ${{ steps.plan.outputs.exitcode }}" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          if [ "${{ steps.plan.outputs.exitcode }}" == "0" ]; then
+            echo "**Plan Status:** ✅ Success - no changes" >> $GITHUB_STEP_SUMMARY
+          elif [ "${{ steps.plan.outputs.exitcode }}" == "2" ]; then
+            echo "**Plan Status:** ✅ Success - changes pending approval" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "**Plan Status:** ❌ Failed" >> $GITHUB_STEP_SUMMARY
+          fi
+
+      - name: Fail on Plan Error
+        if: steps.plan.outputs.exitcode == '1'
+        run: exit 1
+
+      - name: Upload Terraform Plan
+        if: steps.plan.outputs.exitcode == '2'
+        uses: actions/upload-artifact@v3
+        with:
+          name: tfplan-${{ github.event.inputs.environment }}
+          path: tfplan
+          retention-days: 1
+
+      - name: Comment on Workflow Run
+        uses: actions/github-script@v7
+        if: always()
+        with:
+          script: |
+            const fs = require('fs');
+            const environment = '${{ github.event.inputs.environment }}';
+            
+            let comment = `## Terraform Plan Results - ${environment.toUpperCase()}\n\n`;
+            comment += `- **Init Status:** ${{ steps.init.outcome }}\n`;
+            comment += `- **Validate Status:** ${{ steps.validate.outcome }}\n`;
+            comment += `- **Plan Status:** ${{ steps.plan.outcome }}\n\n`;
+            
+            if ('${{ steps.fmt.outcome }}' === 'failure') {
+              comment += `⚠️ **Warning:** Formatting issues detected. Run \`terraform fmt -recursive\` to fix.\n\n`;
+            }
+
+            if ('${{ steps.plan.outputs.exitcode }}' === '0') {
+              comment += `✅ Plan completed successfully. No changes to apply.\n`;
+            } else if ('${{ steps.plan.outputs.exitcode }}' === '2') {
+              comment += `✅ Plan completed successfully. Changes are awaiting approval for apply.\n`;
+            } else {
+              comment += `❌ Plan failed. Please review the errors above.\n`;
+            }
+            
+            console.log(comment);
+
+  approval:
+    name: Manual Approval - ${{ github.event.inputs.environment }}
+    runs-on: ubuntu-latest
+    needs: terraform-plan
+    if: needs.terraform-plan.outputs.plan-exit-code == '2'
+    environment:
+      name: ${{ github.event.inputs.environment }}
+
+    steps:
+      - name: Awaiting Manual Approval
+        run: |
+          echo "⏳ Plan for '${{ github.event.inputs.environment }}' has changes."
+          echo "Please approve this deployment in the GitHub Environment settings."
+          
+
+  terraform-apply:
+    name: Terraform Apply - ${{ github.event.inputs.environment }}
+    needs: [terraform-plan, approval]
+    if: needs.terraform-plan.outputs.plan-exit-code == '2'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v2
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+
+      - name: Azure Login
+        uses: azure/login@v1
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ env.AZURE_TENANT_ID }}
+          subscription-id: ${{ env.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Terraform Init
+        run: terraform init
+
+      - name: Download Terraform Plan
+        uses: actions/download-artifact@v3
+        with:
+          name: tfplan-${{ github.event.inputs.environment }}
+
+      - name: Terraform Apply
+        id: apply
+        run: |
+          terraform apply -auto-approve tfplan
+        continue-on-error: true
+
+      - name: Get Terraform Outputs
+        id: outputs
+        if: steps.apply.outcome == 'success'
+        run: |
+          echo "## Terraform Outputs" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          terraform output -json >> $GITHUB_STEP_SUMMARY
+        continue-on-error: true
+
+      - name: Apply Summary
+        if: always()
+        run: |
+          echo "## Terraform Apply Summary - ${{ github.event.inputs.environment }}" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Environment:** ${{ github.event.inputs.environment }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Deployment Status:** ${{ steps.apply.outcome }}" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          if [ "${{ steps.apply.outcome }}" == "success" ]; then
+            echo "✅ **Infrastructure successfully deployed!**" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "❌ **Deployment failed!**" >> $GITHUB_STEP_SUMMARY
+          fi
+
+      - name: Notify on Failure
+        if: failure()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const environment = '${{ github.event.inputs.environment }}';
+            const message = `❌ Terraform apply failed for ${environment} environment. Please review the logs.`;
+            console.log(message);
+
+  cleanup:
+    name: Cleanup Artifacts
+    needs: terraform-apply
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Delete Terraform Plan Artifact
+        uses: geekyeggo/delete-artifact@v2
+        with:
+          name: tfplan-${{ github.event.inputs.environment }}
