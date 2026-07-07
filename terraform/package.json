@@ -1,0 +1,6 @@
+{
+  "dependencies": {
+    "az-cli": "^1.0.3",
+    "azure-cli": "^0.10.20"
+  }
+}

@@ -1,0 +1,24 @@
+name: CD Prod
+
+"on":
+  push:
+    branches:
+      - main
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy:
+    concurrency:
+      group: cd-prod
+      cancel-in-progress: false
+    uses: ./.github/workflows/terraform.yml
+
+    with:
+      environment: prod
+      backend_config: backend/prod.backend.tfvars
+      tfvars_file: environments/prod.tfvars
+      run_apply: true
+
+    secrets: inherit

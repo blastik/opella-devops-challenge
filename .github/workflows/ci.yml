@@ -1,0 +1,64 @@
+name: Continuous Integration
+
+on:
+  push:
+    branches:
+      - develop
+      - uat
+      - main
+  pull_request:
+    branches:
+      - develop
+      - uat
+      - main
+
+permissions:
+  contents: read
+
+env:
+  TF_VERSION: "1.9.5"
+  WORKDIR: terraform
+
+jobs:
+  terraform:
+    name: Terraform Validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    concurrency:
+      group: ci-${{ github.ref }}
+      cancel-in-progress: true
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Terraform Format Check
+        working-directory: ${{ env.WORKDIR }}
+        run: terraform fmt -check -recursive
+
+      - name: Terraform Init
+        working-directory: ${{ env.WORKDIR }}
+        run: terraform init -backend=false -input=false
+
+      - name: Terraform Validate
+        working-directory: ${{ env.WORKDIR }}
+        run: terraform validate
+
+      - name: Setup TFLint
+        uses: terraform-linters/setup-tflint@v4
+
+      - name: TFLint
+        working-directory: ${{ env.WORKDIR }}
+        run: tflint
+
+      # - name: Run Checkov
+      #   uses: bridgecrewio/checkov-action@v12.3112.0
+      #   with:
+      #     directory: ${{ env.WORKDIR }}
+      #     quiet: true

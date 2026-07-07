@@ -1,0 +1,24 @@
+name: CD QA
+
+"on":
+  push:
+    branches:
+      - uat
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy:
+    concurrency:
+      group: cd-qa
+      cancel-in-progress: false
+    uses: ./.github/workflows/terraform.yml
+
+    with:
+      environment: qa
+      backend_config: backend/qa.backend.tfvars
+      tfvars_file: environments/qa.tfvars
+      run_apply: true
+
+    secrets: inherit

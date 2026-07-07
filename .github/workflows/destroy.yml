@@ -1,0 +1,220 @@
+name: Destroy Infrastructure
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: "Target environment"
+        required: true
+        type: choice
+        options:
+          - dev
+          - qa
+          - prod
+      apply_destroy:
+        description: "Apply destroy plan"
+        required: true
+        type: boolean
+        default: false
+      confirmation:
+        description: "Type destroy-<environment> to confirm (example: destroy-dev)"
+        required: true
+        type: string
+      tf_version:
+        description: "Terraform version"
+        required: false
+        type: string
+        default: "1.9.5"
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  plan_destroy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    environment: ${{ inputs.environment }}
+
+    concurrency:
+      group: destroy-${{ inputs.environment }}
+      cancel-in-progress: true
+
+    defaults:
+      run:
+        working-directory: terraform
+
+    env:
+      ARM_USE_OIDC: true
+      ARM_USE_AZUREAD: true
+      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ inputs.tf_version }}
+
+      - name: Resolve Environment Config
+        run: |
+          case "${{ inputs.environment }}" in
+            dev)
+              echo "BACKEND_CONFIG=backend/dev.backend.tfvars" >> "$GITHUB_ENV"
+              echo "TFVARS_FILE=environments/dev.tfvars" >> "$GITHUB_ENV"
+              ;;
+            qa)
+              echo "BACKEND_CONFIG=backend/qa.backend.tfvars" >> "$GITHUB_ENV"
+              echo "TFVARS_FILE=environments/qa.tfvars" >> "$GITHUB_ENV"
+              ;;
+            prod)
+              echo "BACKEND_CONFIG=backend/prod.backend.tfvars" >> "$GITHUB_ENV"
+              echo "TFVARS_FILE=environments/prod.tfvars" >> "$GITHUB_ENV"
+              ;;
+            *)
+              echo "Unsupported environment: ${{ inputs.environment }}" >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Azure Login
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Terraform Init
+        run: |
+          export ARM_OIDC_REQUEST_URL="$ACTIONS_ID_TOKEN_REQUEST_URL"
+          export ARM_OIDC_REQUEST_TOKEN="$ACTIONS_ID_TOKEN_REQUEST_TOKEN"
+          terraform init -backend-config="${BACKEND_CONFIG}" -input=false
+
+      - name: Terraform Validate
+        run: |
+          export ARM_OIDC_REQUEST_URL="$ACTIONS_ID_TOKEN_REQUEST_URL"
+          export ARM_OIDC_REQUEST_TOKEN="$ACTIONS_ID_TOKEN_REQUEST_TOKEN"
+          terraform validate
+
+      - name: Terraform Destroy Plan
+        env:
+          TF_VAR_client_id: ${{ secrets.AZURE_CLIENT_ID }}
+          TF_VAR_tenant_id: ${{ secrets.AZURE_TENANT_ID }}
+          TF_VAR_admin_password: ${{ secrets.VM_ADMIN_PASSWORD }}
+          TF_VAR_mysql_admin_password: ${{ secrets.MYSQL_ADMIN_PASSWORD }}
+        run: |
+          export ARM_OIDC_REQUEST_URL="$ACTIONS_ID_TOKEN_REQUEST_URL"
+          export ARM_OIDC_REQUEST_TOKEN="$ACTIONS_ID_TOKEN_REQUEST_TOKEN"
+          terraform plan -destroy -lock-timeout=10m -out=tfdestroy \
+            -var-file="${TFVARS_FILE}"
+
+      - name: Destroy Plan Summary
+        run: |
+          terraform show -no-color tfdestroy > tfdestroy.txt
+          {
+            echo "### Terraform Destroy Plan (${{ inputs.environment }})"
+            echo
+            echo "Showing first 200 lines from tfdestroy.txt artifact."
+            echo
+            echo '```text'
+            sed -n '1,200p' tfdestroy.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Destroy Plan
+        uses: actions/upload-artifact@v4
+        with:
+          name: tfdestroy-${{ inputs.environment }}
+          path: |
+            terraform/tfdestroy
+            terraform/tfdestroy.txt
+          if-no-files-found: error
+          retention-days: 3
+
+  apply_destroy:
+    if: ${{ inputs.apply_destroy }}
+    needs: plan_destroy
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    environment: ${{ inputs.environment }}
+
+    concurrency:
+      group: destroy-${{ inputs.environment }}
+      cancel-in-progress: false
+
+    defaults:
+      run:
+        working-directory: terraform
+
+    env:
+      ARM_USE_OIDC: true
+      ARM_USE_AZUREAD: true
+      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+    steps:
+      - name: Enforce Explicit Confirmation
+        run: |
+          expected="destroy-${{ inputs.environment }}"
+          if [[ "${{ inputs.confirmation }}" != "$expected" ]]; then
+            echo "Confirmation mismatch. Expected: $expected" >&2
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ inputs.tf_version }}
+
+      - name: Resolve Environment Config
+        run: |
+          case "${{ inputs.environment }}" in
+            dev)
+              echo "BACKEND_CONFIG=backend/dev.backend.tfvars" >> "$GITHUB_ENV"
+              ;;
+            qa)
+              echo "BACKEND_CONFIG=backend/qa.backend.tfvars" >> "$GITHUB_ENV"
+              ;;
+            prod)
+              echo "BACKEND_CONFIG=backend/prod.backend.tfvars" >> "$GITHUB_ENV"
+              ;;
+            *)
+              echo "Unsupported environment: ${{ inputs.environment }}" >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Download Destroy Plan
+        uses: actions/download-artifact@v4
+        with:
+          name: tfdestroy-${{ inputs.environment }}
+          path: terraform
+
+      - name: Azure Login
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Terraform Init
+        run: |
+          export ARM_OIDC_REQUEST_URL="$ACTIONS_ID_TOKEN_REQUEST_URL"
+          export ARM_OIDC_REQUEST_TOKEN="$ACTIONS_ID_TOKEN_REQUEST_TOKEN"
+          terraform init -backend-config="${BACKEND_CONFIG}" -input=false
+
+      - name: Terraform Apply Destroy
+        run: |
+          export ARM_OIDC_REQUEST_URL="$ACTIONS_ID_TOKEN_REQUEST_URL"
+          export ARM_OIDC_REQUEST_TOKEN="$ACTIONS_ID_TOKEN_REQUEST_TOKEN"
+          terraform apply -lock-timeout=10m -input=false -auto-approve tfdestroy
