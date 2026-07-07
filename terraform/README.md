@@ -124,3 +124,7 @@ The Terraform test suite validates the root module wiring for core infrastructur
 - expected root-module outputs for the deployed baseline
 
 The suite is intentionally lightweight and uses mocked Azure resources so it can run safely without a live subscription.
+
+   
+## Just for reference:     
+   ![Env Prod](image.png)
