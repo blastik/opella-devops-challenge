@@ -1,0 +1,212 @@
+name: Terraform Shared Workflow
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        required: true
+        type: string
+
+      backend_config:
+        required: true
+        type: string
+
+      tfvars_file:
+        required: true
+        type: string
+
+      tf_version:
+        required: false
+        type: string
+        default: "1.9.5"
+      run_apply:
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  id-token: write
+  contents: read
+  
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    environment: ${{ inputs.environment }}
+
+    env:
+      ARM_USE_OIDC: true
+      ARM_USE_AZUREAD: true
+      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+    concurrency:
+      group: terraform-${{ inputs.environment }}
+      cancel-in-progress: true
+
+    defaults:
+      run:
+        working-directory: terraform
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ inputs.tf_version }} 
+
+      - name: Azure Login
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Terraform Init
+        run: |
+          export ARM_OIDC_REQUEST_URL="$ACTIONS_ID_TOKEN_REQUEST_URL"
+          export ARM_OIDC_REQUEST_TOKEN="$ACTIONS_ID_TOKEN_REQUEST_TOKEN"
+          rm -rf .terraform
+          terraform init -backend-config="${{ inputs.backend_config }}" -input=false -reconfigure
+
+      - name: Terraform Validate
+        run: |
+          export ARM_OIDC_REQUEST_URL="$ACTIONS_ID_TOKEN_REQUEST_URL"
+          export ARM_OIDC_REQUEST_TOKEN="$ACTIONS_ID_TOKEN_REQUEST_TOKEN"
+          rm -rf .terraform
+          terraform init -backend-config="${{ inputs.backend_config }}" -input=false -reconfigure
+          terraform validate
+
+      - name: Validate Password Secrets
+        env:
+          VM_ADMIN_PASSWORD: ${{ secrets.VM_ADMIN_PASSWORD }}
+          MYSQL_ADMIN_PASSWORD: ${{ secrets.MYSQL_ADMIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+
+          validate_password() {
+            local name="$1"
+            local value="$2"
+
+            if [[ -z "$value" ]]; then
+              echo "::error::${name} is required."
+              exit 1
+            fi
+
+            local len=${#value}
+            if (( len < 6 || len > 72 )); then
+              echo "::error::${name} must be between 6 and 72 characters."
+              exit 1
+            fi
+
+            local categories=0
+            [[ "$value" =~ [a-z] ]] && ((categories+=1))
+            [[ "$value" =~ [A-Z] ]] && ((categories+=1))
+            [[ "$value" =~ [0-9] ]] && ((categories+=1))
+            [[ "$value" =~ [^a-zA-Z0-9_] ]] && ((categories+=1))
+
+            if (( categories < 3 )); then
+              echo "::error::${name} must satisfy at least 3 of 4 categories: lowercase, uppercase, digit, special (not underscore)."
+              exit 1
+            fi
+          }
+
+          validate_password "VM_ADMIN_PASSWORD" "$VM_ADMIN_PASSWORD"
+          validate_password "MYSQL_ADMIN_PASSWORD" "$MYSQL_ADMIN_PASSWORD"
+
+      - name: Terraform Plan
+        env:
+          TF_VAR_tenant_id: ${{ secrets.AZURE_TENANT_ID }}
+          TF_VAR_admin_password: ${{ secrets.VM_ADMIN_PASSWORD }}
+          TF_VAR_mysql_admin_password: ${{ secrets.MYSQL_ADMIN_PASSWORD }}
+        run: |
+          export ARM_OIDC_REQUEST_URL="$ACTIONS_ID_TOKEN_REQUEST_URL"
+          export ARM_OIDC_REQUEST_TOKEN="$ACTIONS_ID_TOKEN_REQUEST_TOKEN"
+          terraform plan -out=tfplan \
+          -lock-timeout=1m \
+          -var-file=${{ inputs.tfvars_file }}
+
+      - name: Terraform Plan Summary
+        run: |
+          terraform show -no-color tfplan > tfplan.txt
+          {
+            echo "### Terraform Plan (${{ inputs.environment }})"
+            echo
+            echo "Showing first 200 lines from tfplan.txt artifact."
+            echo
+            echo '```text'
+            sed -n '1,200p' tfplan.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Terraform Plan
+        uses: actions/upload-artifact@v4
+        with:
+          name: tfplan-${{ inputs.environment }}
+          path: |
+            terraform/tfplan
+            terraform/tfplan.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  apply:
+    if: ${{ inputs.run_apply }}
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    environment: ${{ inputs.environment }}
+
+    env:
+      ARM_USE_OIDC: true
+      ARM_USE_AZUREAD: true
+      ARM_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      ARM_SUBSCRIPTION_ID: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+    concurrency:
+      group: terraform-${{ inputs.environment }}
+      cancel-in-progress: false
+
+    defaults:
+      run:
+        working-directory: terraform
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ inputs.tf_version }}
+
+      - name: Download Terraform Plan
+        uses: actions/download-artifact@v4
+        with:
+          name: tfplan-${{ inputs.environment }}
+          path: terraform
+
+      - name: Azure Login
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Terraform Init
+        run: |
+          export ARM_OIDC_REQUEST_URL="$ACTIONS_ID_TOKEN_REQUEST_URL"
+          export ARM_OIDC_REQUEST_TOKEN="$ACTIONS_ID_TOKEN_REQUEST_TOKEN"
+          rm -rf .terraform
+          terraform init -backend-config="${{ inputs.backend_config }}" -input=false -reconfigure
+
+      - name: Terraform Apply
+        run: |
+          export ARM_OIDC_REQUEST_URL="$ACTIONS_ID_TOKEN_REQUEST_URL"
+          export ARM_OIDC_REQUEST_TOKEN="$ACTIONS_ID_TOKEN_REQUEST_TOKEN"
+          terraform apply -lock-timeout=1m -input=false -auto-approve tfplan

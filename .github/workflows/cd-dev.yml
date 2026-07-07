@@ -1,0 +1,24 @@
+name: CD Dev
+
+on:
+  push:
+    branches:
+      - develop
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy:
+    concurrency:
+      group: cd-dev
+      cancel-in-progress: false
+    uses: ./.github/workflows/terraform.yml
+
+    with:
+      environment: dev
+      backend_config: backend/dev.backend.tfvars
+      tfvars_file: environments/dev.tfvars
+      run_apply: true
+
+    secrets: inherit
